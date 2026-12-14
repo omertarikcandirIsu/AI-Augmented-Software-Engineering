@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Event RSVP</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --danger: #f87171; --ok: #4ade80; }
+    body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 24px; }
+    .container { max-width: 960px; margin: 0 auto; display: grid; gap: 20px; grid-template-columns: 1fr 1fr; }
+    @media (max-width: 768px) { .container { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border-radius: 12px; padding: 18px; border: 1px solid #334155; }
+    h1, h2, h3 { margin-top: 0; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-top: 10px; }
+    input, textarea, select { width: 100%; box-sizing: border-box; padding: 8px 10px; margin-top: 4px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: var(--text); }
+    button { margin-top: 12px; padding: 8px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #0f172a; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #334155; color: var(--text); margin-left: 6px; }
+    button.danger { background: var(--danger); color: #0f172a; margin-left: 6px; }
+    .event-item { padding: 12px; border: 1px solid #334155; border-radius: 8px; margin-bottom: 10px; cursor: pointer; }
+    .event-item:hover { border-color: var(--accent); }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+    .badge.open { background: #14532d; color: var(--ok); }
+    .badge.full { background: #7f1d1d; color: var(--danger); }
+    .error { color: var(--danger); font-size: 0.9rem; margin-top: 8px; }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <div style="max-width:960px;margin:0 auto 16px;">
+    <h1>Event RSVP</h1>
+  </div>
+  <div class="container">
+    <div>
+      <div class="card">
+        <h2 id="form-title">Create Event</h2>
+        <form id="event-form">
+          <input type="hidden" id="edit-id" />
+          <label>Title <input id="title" required maxlength="120" /></label>
+          <label>Description <textarea id="description" rows="2" maxlength="1000"></textarea></label>
+          <label>Date &amp; Time <input id="event_date" placeholder="2026-12-20 18:00" required /></label>
+          <label>Location <input id="location" required maxlength="160" /></label>
+          <label>Capacity <input id="capacity" type="number" min="1" value="10" required /></label>
+          <button type="submit">Save Event</button>
+          <button type="button" class="secondary" id="cancel-edit" style="display:none;">Cancel</button>
+          <div class="error" id="event-error"></div>
+        </form>
+      </div>
+      <div class="card" style="margin-top:20px;">
+        <h2>Events</h2>
+        <div id="event-list"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Event Detail &amp; RSVP</h2>
+      <div id="event-detail"><p class="muted">Select an event from the list.</p></div>
+    </div>
+  </div>
+  <script>
+    let selectedId = null;
+
+    async function loadEvents() {
+      const res = await fetch('/api/events');
+      const events = await res.json();
+      const list = document.getElementById('event-list');
+      list.replaceChildren();
+      if (events.length === 0) {
+        const p = document.createElement('p');
+        p.className = 'muted';
+        p.textContent = 'No events yet.';
+        list.appendChild(p);
+        return;
+      }
+      for (const ev of events) {
+        const div = document.createElement('div');
+        div.className = 'event-item';
+        div.onclick = () => selectEvent(ev.id);
+
+        const title = document.createElement('strong');
+        title.textContent = ev.title + ' ';
+        const badge = document.createElement('span');
+        badge.className = 'badge ' + (ev.is_full ? 'full' : 'open');
+        badge.textContent = ev.is_full ? `Event full (${ev.yes_count}/${ev.capacity})` : `${ev.yes_count}/${ev.capacity} going`;
+
+        const meta = document.createElement('div');
+        meta.className = 'muted';
+        meta.textContent = `${ev.event_date} • ${ev.location}`;
+
+        div.append(title, badge, meta);
+        list.appendChild(div);
+      }
+    }
+
+    async function selectEvent(id) {
+      selectedId = id;
+      const res = await fetch('/api/events/' + encodeURIComponent(id));
+      if (!res.ok) return;
+      const ev = await res.json();
+      const box = document.getElementById('event-detail');
+      box.replaceChildren();
+
+      const h3 = document.createElement('h3');
+      h3.textContent = ev.title;
+      const desc = document.createElement('p');
+      desc.textContent = ev.description || 'No description.';
+      const meta = document.createElement('p');
+      meta.className = 'muted';
+      meta.textContent = `${ev.event_date} • ${ev.location} • ${ev.yes_count}/${ev.capacity} going`;
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'secondary';
+      editBtn.textContent = 'Edit';
+      editBtn.onclick = () => startEdit(ev);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'danger';
+      delBtn.textContent = 'Delete';
+      delBtn.onclick = async () => {
+        await fetch('/api/events/' + encodeURIComponent(ev.id), { method: 'DELETE' });
+        selectedId = null;
+        box.replaceChildren();
+        await loadEvents();
+      };
+
+      const form = document.createElement('form');
+      form.innerHTML = '';
+      const rsvpTitle = document.createElement('h3');
+      rsvpTitle.style.marginTop = '16px';
+      rsvpTitle.textContent = ev.is_full ? 'RSVP (Event full for Yes)' : 'RSVP';
+
+      const nameInput = document.createElement('input');
+      nameInput.placeholder = 'Your name';
+      nameInput.required = true;
+      const emailInput = document.createElement('input');
+      emailInput.type = 'email';
+      emailInput.placeholder = 'you@example.com';
+      emailInput.required = true;
+      const statusSelect = document.createElement('select');
+      for (const optVal of ['yes', 'no']) {
+        const opt = document.createElement('option');
+        opt.value = optVal;
+        opt.textContent = optVal.toUpperCase();
+        statusSelect.appendChild(opt);
+      }
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'submit';
+      submitBtn.textContent = 'Submit RSVP';
+      const errDiv = document.createElement('div');
+      errDiv.className = 'error';
+
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        errDiv.textContent = '';
+        const r = await fetch(`/api/events/${encodeURIComponent(ev.id)}/rsvp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: nameInput.value, email: emailInput.value, status: statusSelect.value }),
+        });
+        const data = await r.json();
+        if (!r.ok) {
+          errDiv.textContent = data.detail || 'Error submitting RSVP';
+          return;
+        }
+        await loadEvents();
+        await selectEvent(ev.id);
+      };
+      form.append(rsvpTitle, nameInput, emailInput, statusSelect, submitBtn, errDiv);
+
+      const rsvpHeader = document.createElement('h3');
+      rsvpHeader.style.marginTop = '16px';
+      rsvpHeader.textContent = 'Attendees';
+      const ul = document.createElement('ul');
+      for (const r of ev.rsvps) {
+        const li = document.createElement('li');
+        li.textContent = `${r.name} (${r.email}) — ${r.status.toUpperCase()}`;
+        ul.appendChild(li);
+      }
+
+      box.append(h3, desc, meta, editBtn, delBtn, form, rsvpHeader, ul);
+    }
+
+    function startEdit(ev) {
+      document.getElementById('form-title').textContent = 'Edit Event';
+      document.getElementById('edit-id').value = ev.id;
+      document.getElementById('title').value = ev.title;
+      document.getElementById('description').value = ev.description;
+      document.getElementById('event_date').value = ev.event_date;
+      document.getElementById('location').value = ev.location;
+      document.getElementById('capacity').value = ev.capacity;
+      document.getElementById('cancel-edit').style.display = 'inline-block';
+    }
+
+    document.getElementById('cancel-edit').onclick = () => {
+      document.getElementById('event-form').reset();
+      document.getElementById('edit-id').value = '';
+      document.getElementById('form-title').textContent = 'Create Event';
+      document.getElementById('cancel-edit').style.display = 'none';
+    };
+
+    document.getElementById('event-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const err = document.getElementById('event-error');
+      err.textContent = '';
+      const editId = document.getElementById('edit-id').value;
+      const payload = {
+        title: document.getElementById('title').value,
+        description: document.getElementById('description').value,
+        event_date: document.getElementById('event_date').value,
+        location: document.getElementById('location').value,
+        capacity: Number(document.getElementById('capacity').value),
+      };
+      const url = editId ? `/api/events/${encodeURIComponent(editId)}` : '/api/events';
+      const method = editId ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        err.textContent = data.detail || 'Could not save event';
+        return;
+      }
+      document.getElementById('cancel-edit').click();
+      await loadEvents();
+      await selectEvent(data.id);
+    };
+
+    loadEvents();
+  </script>
+</body>
+</html>
